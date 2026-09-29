@@ -511,10 +511,12 @@ exports.getEntries = async (req, res) => {
             const uId = String(row.user_id || '').trim().toLowerCase();
             const pId = String(row.plant || '').trim().toLowerCase();
 
-            // 1. Match Line by farmer_ids
+            // 1. Match Line by farmer_ids AND plant (strict plant match)
             let matchedLine = lineMaster.find(l => {
+                const lPlant = String(l.plant || '').trim().toLowerCase();
+                const matchesPlant = !pId || !lPlant || lPlant === pId;
                 const fids = parseArraySafe(l.farmer_ids).map(f => f.trim().toLowerCase());
-                return fids.includes(farmerCode);
+                return matchesPlant && fids.includes(farmerCode);
             });
 
             // 2. Fallback: Match Line by user_ids & plant
@@ -525,6 +527,14 @@ exports.getEntries = async (req, res) => {
                     const matchesUser = uids.includes(uId);
                     const matchesPlant = !pId || !lPlant || lPlant === pId;
                     return matchesUser && matchesPlant;
+                });
+            }
+
+            // 3. Fallback: Match Line by farmer_ids only (if plant was unassigned or line missing)
+            if (!matchedLine) {
+                matchedLine = lineMaster.find(l => {
+                    const fids = parseArraySafe(l.farmer_ids).map(f => f.trim().toLowerCase());
+                    return fids.includes(farmerCode);
                 });
             }
 

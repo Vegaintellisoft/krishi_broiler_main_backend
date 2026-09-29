@@ -1,15 +1,17 @@
-﻿const axios = require("axios");
+const axios = require("axios");
 const { query } = require("../../config/db");
 
 const TABLE = "broiler.farmer_line_master";
 const LINE_FARM_TABLE = "broiler.line_farm_master";
 const FARMER_TABLE = "broiler.farmer";
+const FARMER_LOCATION_TABLE = "broiler.farmer_location";
 
 // -------------------------------------------------
-// HELPER: FETCH PLANT FARMERS (SAP with DB fallback)
+// HELPER: FETCH PLANT FARMERS (SAP + broiler.farmer + broiler.farmer_location)
 // -------------------------------------------------
 const fetchPlantFarmerIds = async (plant) => {
   const plantStr = String(plant).trim();
+  const allIds = new Set();
 
   // 1. Try SAP first for live data
   try {
@@ -22,29 +24,64 @@ const fetchPlantFarmerIds = async (plant) => {
       timeout: 15000,
     });
     if (Array.isArray(res.data) && res.data.length > 0) {
-      const sapIds = res.data.map((r) => String(r.lifnr)).filter(Boolean);
-      if (sapIds.length > 0) {
-        return [...new Set(sapIds)];
-      }
+      res.data.forEach((r) => {
+        if (r.lifnr) allIds.add(String(r.lifnr).trim());
+      });
     }
   } catch (err) {
     console.warn(`SAP fetch failed for plant ${plantStr}, falling back to local DB:`, err.message);
   }
 
-  // 2. Fallback to local DB
-  const dbRows = await query(
-    `SELECT farmer_supplier FROM ${FARMER_TABLE} WHERE plant::text = $1::text`,
-    [plantStr]
-  );
-  const dbIds = (dbRows || []).map((f) => String(f.farmer_supplier)).filter(Boolean);
-  return [...new Set(dbIds)];
+  // 2. Fetch from local DB broiler.farmer
+  try {
+    const dbRows = await query(
+      `SELECT farmer_supplier FROM ${FARMER_TABLE} WHERE plant::text = $1::text`,
+      [plantStr]
+    );
+    (dbRows || []).forEach((f) => {
+      if (f.farmer_supplier) allIds.add(String(f.farmer_supplier).trim());
+    });
+  } catch (err) {
+    console.warn(`DB fetch from ${FARMER_TABLE} failed for plant ${plantStr}:`, err.message);
+  }
+
+  // 3. Fetch from local DB broiler.farmer_location (in case farmer was added manually via admin)
+  try {
+    const locRows = await query(
+      `SELECT farmer_no, farmer_supplier FROM ${FARMER_LOCATION_TABLE} WHERE plant::text = $1::text`,
+      [plantStr]
+    );
+    (locRows || []).forEach((f) => {
+      const code = f.farmer_supplier || f.farmer_no;
+      if (code) allIds.add(String(code).trim());
+    });
+  } catch (err) {
+    console.warn(`DB fetch from ${FARMER_LOCATION_TABLE} failed for plant ${plantStr}:`, err.message);
+  }
+
+  return [...allIds].filter(Boolean);
 };
 
 // -------------------------------------------------
-// GET ALL
+// GET ALL (with auto-reconciliation of missing line farms)
 // -------------------------------------------------
 exports.getAllFarmerLine = async (req, res) => {
   try {
+    // Ensure every line in line_farm_master exists in farmer_line_master
+    try {
+      const missingLines = await query(`
+        SELECT lf.id 
+        FROM ${LINE_FARM_TABLE} lf
+        LEFT JOIN ${TABLE} flm ON flm.line_farm_id::text = lf.id::text
+        WHERE flm.id IS NULL
+      `);
+      for (const m of (missingLines || [])) {
+        await exports.syncPlantFarmersToLine(m.id);
+      }
+    } catch (reconErr) {
+      console.warn("Auto-reconciliation error in getAllFarmerLine (non-fatal):", reconErr.message);
+    }
+
     const result = await query(`SELECT * FROM ${TABLE} ORDER BY id DESC`);
     return res.json({ success: true, data: result });
   } catch (error) {
@@ -185,6 +222,7 @@ exports.deleteFarmerLine = async (req, res) => {
 // -------------------------------------------------
 // SYNC ALL PLANT FARMERS TO A SPECIFIC LINE (auto-add)
 // Internal helper: called after a new line is created or on-demand
+// Ensures that line exists in farmer_line_master under its specific plant!
 // -------------------------------------------------
 exports.syncPlantFarmersToLine = async (line_farm_id) => {
   // 1. Get the line_farm record to find plant + line details
@@ -196,22 +234,19 @@ exports.syncPlantFarmersToLine = async (line_farm_id) => {
     return { success: false, message: `Line farm ${line_farm_id} not found` };
   }
   const lineFarm = lineFarmRows[0];
-  const plant = lineFarm.plant;
+  const plant = String(lineFarm.plant).trim();
 
-  // 2. Get all farmers from that plant (SAP live + DB fallback)
+  // 2. Get all farmers from that plant (SAP live + DB broiler.farmer + DB broiler.farmer_location)
   const allPlantFarmerIds = await fetchPlantFarmerIds(plant);
-
-  if (allPlantFarmerIds.length === 0) {
-    return { success: true, message: "No farmers found in this plant", added: 0, total: 0 };
-  }
 
   // 3. Find existing record for this line_farm_id
   const existingRecord = await query(
-    `SELECT id, farmer_ids FROM ${TABLE} WHERE line_farm_id::text = $1::text LIMIT 1`,
+    `SELECT id, farmer_ids, user_ids FROM ${TABLE} WHERE line_farm_id::text = $1::text LIMIT 1`,
     [String(line_farm_id)]
   );
 
   let currentLineFarmerIds = [];
+  let currentUserIds = [];
   if (existingRecord && existingRecord.length > 0) {
     let fids = [];
     try {
@@ -220,6 +255,14 @@ exports.syncPlantFarmersToLine = async (line_farm_id) => {
         : (existingRecord[0].farmer_ids || []);
     } catch (e) { fids = []; }
     currentLineFarmerIds = (Array.isArray(fids) ? fids : []).map(String);
+
+    let uids = [];
+    try {
+      uids = typeof existingRecord[0].user_ids === 'string'
+        ? JSON.parse(existingRecord[0].user_ids)
+        : (existingRecord[0].user_ids || []);
+    } catch (e) { uids = []; }
+    currentUserIds = Array.isArray(uids) ? uids : [];
   }
 
   // 4. Determine which farmers need to be added
@@ -228,11 +271,13 @@ exports.syncPlantFarmersToLine = async (line_farm_id) => {
   // 5. Merge all farmers (preserving current + adding new)
   const mergedFarmerIds = [...new Set([...currentLineFarmerIds, ...allPlantFarmerIds])];
 
-  // 6. Update or Insert
+  // 6. Update or Insert — ALWAYS ensure line exists in farmer_line_master under its plant!
   if (existingRecord && existingRecord.length > 0) {
     await query(
-      `UPDATE ${TABLE} SET farmer_ids = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
-      [JSON.stringify(mergedFarmerIds), existingRecord[0].id]
+      `UPDATE ${TABLE} 
+       SET line_id = $1, name = $2, plant = $3, farmer_ids = $4, updated_at = CURRENT_TIMESTAMP 
+       WHERE id = $5`,
+      [lineFarm.line_id, lineFarm.name, plant, JSON.stringify(mergedFarmerIds), existingRecord[0].id]
     );
   } else {
     await query(
@@ -244,7 +289,7 @@ exports.syncPlantFarmersToLine = async (line_farm_id) => {
         lineFarm.name,
         plant,
         JSON.stringify(mergedFarmerIds),
-        JSON.stringify([]),
+        JSON.stringify(currentUserIds),
       ]
     );
   }
@@ -258,8 +303,9 @@ exports.syncPlantFarmersToLine = async (line_farm_id) => {
 };
 
 // -------------------------------------------------
-// AUTO SYNC PLANT FARMERS FROM A LIST (e.g. from SAP getFarmer)
-// Ensures all farmers in the list are added to all lines of that plant
+// AUTO SYNC PLANT FARMERS FROM A LIST (e.g. from SAP getFarmer or Farmer Location)
+// Ensures all farmers in the list are added to all lines of that plant ONLY
+// If line_farm_master has line(s) for this plant not yet in farmer_line_master, creates them!
 // -------------------------------------------------
 exports.autoSyncPlantFarmersFromList = async (plant, farmerList) => {
   if (!plant || !Array.isArray(farmerList) || farmerList.length === 0) {
@@ -269,16 +315,33 @@ exports.autoSyncPlantFarmersFromList = async (plant, farmerList) => {
   const plantStr = String(plant).trim();
   const cleanList = [...new Set(farmerList.map(String).filter(Boolean))];
 
-  // 1. Find all farmer_line_master records for this plant
-  const lines = await query(
-    `SELECT id, farmer_ids FROM ${TABLE} WHERE plant::text = $1::text`,
+  // 1. Find all farmer_line_master records for this specific plant
+  let lines = await query(
+    `SELECT id, line_farm_id, farmer_ids FROM ${TABLE} WHERE plant::text = $1::text`,
     [plantStr]
   );
+
+  // If no lines found in farmer_line_master for this plant, check line_farm_master
+  if (!lines || lines.length === 0) {
+    const lineFarms = await query(
+      `SELECT id, line_id, name, plant FROM ${LINE_FARM_TABLE} WHERE plant::text = $1::text`,
+      [plantStr]
+    );
+    if (lineFarms && lineFarms.length > 0) {
+      for (const lf of lineFarms) {
+        await exports.syncPlantFarmersToLine(lf.id);
+      }
+      lines = await query(
+        `SELECT id, line_farm_id, farmer_ids FROM ${TABLE} WHERE plant::text = $1::text`,
+        [plantStr]
+      );
+    }
+  }
 
   let updatedLines = 0;
   let totalAdded = 0;
 
-  for (const line of lines) {
+  for (const line of (lines || [])) {
     let fids = [];
     try {
       fids = typeof line.farmer_ids === 'string' ? JSON.parse(line.farmer_ids) : (line.farmer_ids || []);

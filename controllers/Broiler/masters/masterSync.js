@@ -94,6 +94,50 @@ exports.broilerMasterInsert = async (req, res) => {
             await query(sql, values);
         }
         await query("COMMIT");
+
+        // -------------------------------------------------
+        // AUTO-SYNC: After inserting farmer records, add each farmer
+        // to the farmer_line_master for their own plant only.
+        // This ensures that when admin syncs the farmer master from SAP,
+        // all farmers are automatically mapped to their correct plant lines.
+        // -------------------------------------------------
+        if (name === "farmer") {
+            try {
+                const { autoSyncPlantFarmersFromList } = require("../farmerLineController");
+
+                // Group farmers by plant
+                const byPlant = {};
+                for (const r of rows) {
+                    const plant = r.plant || r.werks;
+                    const farmerSupplier = r.farmer_supplier || r.lifnr;
+                    if (!plant || !farmerSupplier) continue;
+                    const plantStr = String(plant).trim();
+                    if (!byPlant[plantStr]) byPlant[plantStr] = [];
+                    byPlant[plantStr].push(String(farmerSupplier).trim());
+                }
+
+                // For each plant, sync its farmers to that plant's farmer_line_master only
+                const plantSyncResults = [];
+                for (const [plant, farmerIds] of Object.entries(byPlant)) {
+                    if (farmerIds.length === 0) continue;
+                    try {
+                        const result = await autoSyncPlantFarmersFromList(plant, farmerIds);
+                        plantSyncResults.push({ plant, added: result.totalAdded || 0 });
+                    } catch (syncErr) {
+                        console.warn(`Auto-sync warning for plant ${plant}:`, syncErr.message);
+                        plantSyncResults.push({ plant, error: syncErr.message });
+                    }
+                }
+
+                if (plantSyncResults.length > 0) {
+                    console.log("Farmer master auto-sync complete:", JSON.stringify(plantSyncResults));
+                }
+            } catch (syncErr) {
+                // Non-fatal: log but don't fail the main insert response
+                console.warn("Auto-sync farmer to lines warning (non-fatal):", syncErr.message);
+            }
+        }
+
         res.json({ message: `${rows.length} records processed for ${name}` });
     } catch (err) {
         await query("ROLLBACK");

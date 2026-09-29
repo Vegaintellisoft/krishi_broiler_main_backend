@@ -25,7 +25,11 @@ const uniqueKeys = {
     mortality_deduction_plant: ["mandt", "werks", "zzfrmoFcr", "zztoFcr"],
     mortality_deduction_maintain_plant: ["mandt", "werks", "wrbtr", "wrbtrP"],
     earned_rc_master2: ["mandt", "werks", "zerc"],
-    earned_rc_master3: ["mandt", "werks", "zerc"]
+    earned_rc_master3: ["mandt", "werks", "zerc"],
+
+    // Farmer master - sent from SAP via POST /api/broiler/master/farmer
+    // Key fields match broiler.farmer table unique constraint (client, plant, farmer_no)
+    farmer: ["client", "plant", "farmer_no"]
 };
 
 module.exports = uniqueKeys;

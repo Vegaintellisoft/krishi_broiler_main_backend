@@ -1,4 +1,4 @@
-﻿const axios = require("axios");
+const axios = require("axios");
 const { query } = require("../../config/db");
 
 // -------------------------------------------------
@@ -439,9 +439,10 @@ exports.createFarmerLocation = async (req, res) => {
     // Auto-add this farmer to all lines of that plant in farmer_line_master
     try {
       const { autoAddFarmerToPlantLines } = require("./farmerLineController");
-      const farmerSupplier = data.farmer_supplier || data.farmer_no;
-      if (farmerSupplier && data.plant) {
-        await autoAddFarmerToPlantLines(farmerSupplier, data.plant);
+      const farmerSupplier = data.farmer_supplier || data.farmer_no || (result && result[0] && (result[0].farmer_supplier || result[0].farmer_no));
+      const targetPlant = data.plant || (result && result[0] && result[0].plant);
+      if (farmerSupplier && targetPlant) {
+        await autoAddFarmerToPlantLines(farmerSupplier, targetPlant);
       }
     } catch (syncErr) {
       console.warn("Auto-add farmer to plant lines warning:", syncErr.message);
@@ -511,6 +512,18 @@ exports.updateFarmerLocation = async (req, res) => {
         success: false,
         message: `Farmer location with id ${id} not found`,
       });
+    }
+
+    // Auto-add this farmer to all lines of that plant in farmer_line_master
+    try {
+      const { autoAddFarmerToPlantLines } = require("./farmerLineController");
+      const farmerSupplier = data.farmer_supplier || data.farmer_no || result[0].farmer_supplier || result[0].farmer_no;
+      const targetPlant = data.plant || result[0].plant;
+      if (farmerSupplier && targetPlant) {
+        await autoAddFarmerToPlantLines(farmerSupplier, targetPlant);
+      }
+    } catch (syncErr) {
+      console.warn("Auto-add farmer on update warning:", syncErr.message);
     }
 
     return res.json({

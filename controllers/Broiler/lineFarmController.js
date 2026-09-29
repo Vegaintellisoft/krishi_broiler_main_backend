@@ -1,7 +1,8 @@
-﻿const { query } = require("../../config/db");
+const { query } = require("../../config/db");
 const { syncPlantFarmersToLine } = require("./farmerLineController");
 
 const TABLE = "broiler.line_farm_master";
+const FARMER_LINE_TABLE = "broiler.farmer_line_master";
 const SKIP_FIELDS = new Set(["id", "created_at", "updated_at"]);
 const isSafeColumn = (col) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col);
 
@@ -169,10 +170,26 @@ exports.updateLineFarm = async (req, res) => {
       });
     }
 
+    const updatedLF = result[0];
+
+    // Keep farmer_line_master in sync with line_farm_master updates
+    try {
+      await query(
+        `UPDATE ${FARMER_LINE_TABLE}
+         SET line_id = $1, name = $2, plant = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE line_farm_id::text = $4::text`,
+        [updatedLF.line_id, updatedLF.name, updatedLF.plant, id]
+      );
+      // Re-sync plant farmers
+      await syncPlantFarmersToLine(id);
+    } catch (syncErr) {
+      console.warn("Update sync warning (non-fatal):", syncErr.message);
+    }
+
     return res.json({
       success: true,
       message: "Line farm record updated",
-      data: result[0],
+      data: updatedLF,
     });
   } catch (error) {
     console.error("Error in updateLineFarm:", error);
@@ -205,6 +222,16 @@ exports.deleteLineFarm = async (req, res) => {
         success: false,
         message: `Line farm record with id ${id} not found`,
       });
+    }
+
+    // Cascade delete in farmer_line_master
+    try {
+      await query(
+        `DELETE FROM ${FARMER_LINE_TABLE} WHERE line_farm_id::text = $1::text`,
+        [id]
+      );
+    } catch (delErr) {
+      console.warn("Delete farmer_line_master cascade warning:", delErr.message);
     }
 
     return res.json({
