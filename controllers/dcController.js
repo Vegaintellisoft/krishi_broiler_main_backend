@@ -592,36 +592,23 @@ exports.getTokenNo = async (req, res) => {
         );
 
 
-        // 4. Get sequence number (NO increment)
-        // const seqResult = await query(
-        //     `SELECT next_number FROM doc_count WHERE type = $1`,
-        //     [type]
-        // );
-        const seqResult = await query(
-            `
-            SELECT 
-            COALESCE((next_number->>$2)::int, 0) + 1 AS next_seq
-            FROM loc_doc_count
-            WHERE location = $1
-            `,
-            [city, type]
+        // 4. Get next sequence strictly based on actual approved delivery_challan in DB
+        // to prevent skipped numbers when previous attempts had network errors or were cancelled
+        const loc_str = city.trim().charAt(0).toUpperCase() || 'X';
+        const pattern = isTaxable ? ('DC/6/' + loc_str + 'GT/%') : ('DC/6/' + loc_str + 'GE/%');
+
+        const maxSeqResult = await query(
+            `SELECT COALESCE(MAX(RIGHT(doc_no, 5)::int), 0) AS max_seq
+             FROM delivery_challan
+             WHERE doc_no LIKE $1
+               AND doc_no IS NOT NULL
+               AND doc_no != ''
+               AND doc_no != 'PENDING APPROVAL'`,
+            [pattern]
         );
 
-
-        if (seqResult.length === 0) {
-            return res.status(500).json({
-                status: false,
-                message: `doc_count missing type: ${type}`
-            });
-        }
-
-        // const seq = (Number(seqResult[0].next_number) + 1)
-        //     .toString()
-        //     .padStart(5, "0");
-        const seq = (
-            seqResult.length > 0 ? seqResult[0].next_seq : 1
-        ).toString().padStart(5, "0");
-
+        const nextSeq = (maxSeqResult[0]?.max_seq || 0) + 1;
+        const seq = nextSeq.toString().padStart(5, "0");
 
         // 5. Return the number
         return res.status(200).json({
@@ -828,44 +815,90 @@ exports.addDC = async (req, res) => {
         let final_token_no = "";
         let isUnique = false;
 
-        // --- STEP 1: UNIQUE SYNC LOOP ---
-        // This loop ensures that both numbers are fresh and identical in count
-        while (!isUnique) {
-            const seqResult = await query(
-                `
-                UPDATE loc_doc_count
-                SET next_number =
-                    jsonb_set(
-                        next_number,
-                        ARRAY[$2],
-                        ((next_number->>$2)::int + 1)::text::jsonb
-                    )
-                WHERE location = $1
-                RETURNING next_number;
-                `,
-                [city, type]
+        // -------------------------------------------------------------
+        // STEP 0: CHECK IF THIS DC WAS ALREADY CREATED (Retry Handling)
+        // -------------------------------------------------------------
+        // If user experienced a network issue / timeout while approving,
+        // and retries by clicking "Approve DC" again, return the existing
+        // generated DC instead of creating a new sequence number and skipping numbers!
+        const tokenSuffix = token_no.split('/').pop().trim();
+
+        let existingDC = null;
+        if (tokenSuffix && !isNaN(Number(tokenSuffix))) {
+            const existingByToken = await query(
+                `SELECT * FROM delivery_challan 
+                 WHERE (token_no LIKE $1 OR doc_no LIKE $2)
+                   AND status = 1 
+                   AND rr_no = $3 
+                 ORDER BY id DESC LIMIT 1`,
+                ['%' + tokenSuffix, '%' + tokenSuffix, rr_no]
             );
-
-            if (seqResult.length === 0) {
-                throw new Error(`Location not found in loc_doc_count: ${city}`);
+            if (existingByToken.length > 0) {
+                existingDC = existingByToken[0];
             }
+        }
 
-            const seqNumber = seqResult[0].next_number[type];
-            const seqStr = seqNumber.toString().padStart(5, "0");
+        if (!existingDC) {
+            const recentDC = await query(
+                `SELECT * FROM delivery_challan 
+                 WHERE rr_no = $1 
+                   AND dispatch_from_id = $2 
+                   AND truck_no = $3 
+                   AND status = 1 
+                   AND created_at >= NOW() - INTERVAL '15 minutes' 
+                 ORDER BY id DESC LIMIT 1`,
+                [rr_no, dispatchFromId, truck_no]
+            );
+            if (recentDC.length > 0) {
+                existingDC = recentDC[0];
+            }
+        }
 
-            final_doc_no = isTaxable ? `DC/6/${loc_str}GT/${seqStr}` : `DC/6/${loc_str}GE/${seqStr}`;
-            final_token_no = `ED/6/${tokenPrefix}${seqStr}`;
+        if (existingDC) {
+            console.log('[addDC] Existing DC found (' + existingDC.doc_no + ') for retry. Returning existing record without incrementing.');
+            return res.status(200).json({
+                status: true,
+                message: 'Delivery challan already generated',
+                data: existingDC,
+                pdfLink: existingDC.pdf_link
+            });
+        }
 
-            // Check if either number exists in the database
+        // -------------------------------------------------------------
+        // STEP 1: CALCULATE THE EXACT NEXT DC NUMBER FROM DATABASE
+        // -------------------------------------------------------------
+        // Sequence is strictly derived from actual saved delivery challans.
+        // We do not increment any sequence counter until the record is saved.
+        const pattern = isTaxable ? ('DC/6/' + loc_str + 'GT/%') : ('DC/6/' + loc_str + 'GE/%');
+        const maxSeqResult = await query(
+            `SELECT COALESCE(MAX(RIGHT(doc_no, 5)::int), 0) AS max_seq
+             FROM delivery_challan
+             WHERE doc_no LIKE $1
+               AND doc_no IS NOT NULL
+               AND doc_no != ''
+               AND doc_no != 'PENDING APPROVAL'`,
+            [pattern]
+        );
+
+        let nextSeq = (maxSeqResult[0]?.max_seq || 0) + 1;
+        let seqStr = nextSeq.toString().padStart(5, '0');
+
+        final_doc_no = isTaxable ? ('DC/6/' + loc_str + 'GT/' + seqStr) : ('DC/6/' + loc_str + 'GE/' + seqStr);
+        final_token_no = 'ED/6/' + tokenPrefix + seqStr;
+
+        while (!isUnique) {
             const checkDuplicate = await query(
                 `SELECT id FROM delivery_challan WHERE doc_no = $1 OR token_no = $2`,
                 [final_doc_no, final_token_no]
             );
 
             if (checkDuplicate.length === 0) {
-                isUnique = true; // Exit loop if neither exists
+                isUnique = true;
             } else {
-                console.log(`Conflict detected for ${seqStr}. Incrementing again...`);
+                nextSeq++;
+                seqStr = nextSeq.toString().padStart(5, '0');
+                final_doc_no = isTaxable ? ('DC/6/' + loc_str + 'GT/' + seqStr) : ('DC/6/' + loc_str + 'GE/' + seqStr);
+                final_token_no = 'ED/6/' + tokenPrefix + seqStr;
             }
         }
 
@@ -993,6 +1026,22 @@ exports.addDC = async (req, res) => {
 
         const dcData = result[0];
 
+        // Sync loc_doc_count table with the confirmed sequence
+        try {
+            await query(
+                `INSERT INTO loc_doc_count (location, next_number)
+                 VALUES ($1, jsonb_build_object($2, $3::int))
+                 ON CONFLICT (location) 
+                 DO UPDATE SET next_number = jsonb_set(
+                     COALESCE(loc_doc_count.next_number, '{}'::jsonb),
+                     ARRAY[$2],
+                     $3::text::jsonb
+                 )`,
+                [city, type, nextSeq]
+            );
+        } catch (syncErr) {
+            console.error('Error syncing loc_doc_count:', syncErr.message);
+        }
 
         // ---------------------------------------------------------
         // START PDF RE-GENERATION (With E-Way Info)

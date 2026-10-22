@@ -154,82 +154,119 @@ exports.create = async (req, res) => {
     try {
         const { date, cum_feed, stock_bags, quantity_bags, total_feed, end_km, ...rest } = req.body;
 
-        let formattedDate = date;
-        if (date) {
-            const parsedDate = parse(date, 'd/M/yyyy', new Date());
-            formattedDate = format(parsedDate, 'yyyy-MM-dd');
-        }
+        // Use robust date parsing that handles DD/MM/YYYY, YYYY-MM-DD, ISO, etc.
+        const formattedDate = parseDateForDb(date) || parseDateForDb(new Date());
 
         const user_id = req.body.user_id || "unknown";
 
-        const updatedData = {
-            ...rest,
-            cum_feed: Number(cum_feed),
-            stock_bags: Number(stock_bags),
-            quantity_bags: Number(quantity_bags),
-            total_feed: Number(total_feed),
-            end_km: Number(end_km),
-            // date: formattedDate,
-            // sap_status: false,
-            // user_id
+        const cleanIntVal = (v) => {
+            if (v === '' || v === null || v === undefined) return 0;
+            const num = Math.round(Number(String(v).replace(/[^\d.-]/g, '')));
+            return isNaN(num) ? 0 : num;
         };
+
+        const cleanNumVal = (v) => {
+            if (v === '' || v === null || v === undefined) return 0;
+            const num = Number(String(v).replace(/[^\d.-]/g, ''));
+            return isNaN(num) ? 0 : num;
+        };
+
+        // Allowed columns in broiler.farm_activity table
+        const ALLOWED_DB_COLUMNS = new Set([
+            "date", "plant", "running_km", "total_farms", "vehicle_no", "start_km", "upload_start_km",
+            "farmer", "in_time", "out_time", "batch", "age", "housed", "stock",
+            "farm_maintenance", "litter_quality", "drinker_cleaning", "body_weight",
+            "mortality", "upload_mortality", "upload_material", "reason", "reason_text",
+            "treatment", "cum_mortality_count", "cum_mortality_percentage",
+            "material", "quantity_bags", "stock_bags", "cum_feed", "total_feed",
+            "end_km", "upload_end_km", "user_id", "sap_status", "materials"
+        ]);
+
+        const updatedData = {
+            cum_feed: cleanNumVal(cum_feed),
+            stock_bags: cleanNumVal(stock_bags),
+            quantity_bags: cleanNumVal(quantity_bags),
+            total_feed: cleanNumVal(total_feed),
+            end_km: cleanNumVal(end_km),
+        };
+
+        // Copy and sanitize fields from rest
+        for (const [key, val] of Object.entries(rest)) {
+            const targetKey = key === 'farms_maintenance' ? 'farm_maintenance' : key;
+            if (!ALLOWED_DB_COLUMNS.has(targetKey)) continue; // Drop extra non-db keys (like user_name, line_id, etc.)
+
+            if (["age", "housed", "mortality", "cum_mortality_count", "total_farms"].includes(targetKey)) {
+                updatedData[targetKey] = cleanIntVal(val);
+            } else if (["running_km", "start_km", "stock", "body_weight", "cum_mortality_percentage"].includes(targetKey)) {
+                updatedData[targetKey] = cleanNumVal(val);
+            } else {
+                updatedData[targetKey] = val;
+            }
+        }
 
         if (rest.in_time) {
             const cleanInTime = normalizeTimeString(rest.in_time);
             const parsedInTime = parseTimeFlexible(cleanInTime);
-
-            if (!parsedInTime) {
-                return res.status(400).json({
-                    status: false,
-                    message: `Invalid in_time format. Got '${rest.in_time}'`
-                });
+            if (parsedInTime) {
+                updatedData.in_time = format(parsedInTime, 'HH:mm:ss');
+            } else if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(cleanInTime)) {
+                updatedData.in_time = cleanInTime.length === 5 ? cleanInTime + ':00' : cleanInTime;
             }
-            updatedData.in_time = format(parsedInTime, 'HH:mm:ss'); // PostgreSQL TIME
         }
 
         if (rest.out_time) {
             const cleanOutTime = normalizeTimeString(rest.out_time);
             const parsedOutTime = parseTimeFlexible(cleanOutTime);
-
-            if (!parsedOutTime) {
-                return res.status(400).json({
-                    status: false,
-                    message: `Invalid out_time format. Got '${rest.out_time}'`
-                });
+            if (parsedOutTime) {
+                updatedData.out_time = format(parsedOutTime, 'HH:mm:ss');
+            } else if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(cleanOutTime)) {
+                updatedData.out_time = cleanOutTime.length === 5 ? cleanOutTime + ':00' : cleanOutTime;
             }
-            updatedData.out_time = format(parsedOutTime, 'HH:mm:ss'); // PostgreSQL TIME
         }
-
 
         updatedData.date = formattedDate;
         updatedData.sap_status = false;
         updatedData.user_id = user_id;
-        // If upload_mortality is an empty array "[]", keep it as-is; only process if it has actual photos
+
+        // Process photos safely
         if (updatedData.upload_mortality) {
             const parsedMort = (() => { try { const p = JSON.parse(updatedData.upload_mortality); return Array.isArray(p) ? p : null; } catch(_){ return null; } })();
             if (parsedMort && parsedMort.length > 0) {
                 updatedData.upload_mortality = saveBase64Photos(updatedData.upload_mortality, "mortality");
+            } else {
+                updatedData.upload_mortality = "[]";
             }
-            // If empty array, keep as "[]" � this is valid when mortality = 0
         }
         if (updatedData.upload_material) {
             const parsedMat = (() => { try { const p = JSON.parse(updatedData.upload_material); return Array.isArray(p) ? p : null; } catch(_){ return null; } })();
             if (parsedMat && parsedMat.length > 0) {
                 updatedData.upload_material = saveBase64Photos(updatedData.upload_material, "material");
+            } else {
+                updatedData.upload_material = "[]";
             }
         }
-        if (updatedData.upload_start_km) updatedData.upload_start_km = saveBase64Photos(updatedData.upload_start_km, "start_km");
-        if (updatedData.upload_end_km) updatedData.upload_end_km = saveBase64Photos(updatedData.upload_end_km, "end_km");
+        if (updatedData.upload_start_km) {
+            const parsedStart = (() => { try { const p = JSON.parse(updatedData.upload_start_km); return Array.isArray(p) ? p : null; } catch(_){ return null; } })();
+            if (parsedStart && parsedStart.length > 0) {
+                updatedData.upload_start_km = saveBase64Photos(updatedData.upload_start_km, "start_km");
+            } else {
+                updatedData.upload_start_km = "[]";
+            }
+        }
+        if (updatedData.upload_end_km) {
+            const parsedEnd = (() => { try { const p = JSON.parse(updatedData.upload_end_km); return Array.isArray(p) ? p : null; } catch(_){ return null; } })();
+            if (parsedEnd && parsedEnd.length > 0) {
+                updatedData.upload_end_km = saveBase64Photos(updatedData.upload_end_km, "end_km");
+            } else {
+                updatedData.upload_end_km = "[]";
+            }
+        }
+        if (updatedData.materials && typeof updatedData.materials !== 'string') {
+            updatedData.materials = JSON.stringify(updatedData.materials);
+        }
 
-        // console.log(updatedData)
-        // Handle file upload (relative path only)
-        // if (req.file) {
-        //     data.upload_mortality = `uploads/${req.file.filename}`;
-        // }
         const columns = Object.keys(updatedData);
         const values = Object.values(updatedData);
-
-        console.log(columns)
 
         const placeholders = columns.map((_, i) => `$${i + 1}`).join(", ");
 
@@ -240,7 +277,6 @@ exports.create = async (req, res) => {
             DO NOTHING
             RETURNING *;
         `;
-
 
         const dbResult = await query(insertQuery, values);
 
