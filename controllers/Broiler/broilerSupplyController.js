@@ -273,19 +273,58 @@ const formatBillOfSupplyDataToSap = (data) => {
 };
 
 
+const finiteNumber = (value, fallback = 0) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+};
+
+const rowNetWeight = (item = {}) => {
+    if (item.weight !== undefined && item.weight !== null && item.weight !== '') {
+        const explicit = Number(item.weight);
+        if (Number.isFinite(explicit)) return explicit;
+    }
+    const load = finiteNumber(item.loadWeight ?? item.load_weight);
+    const empty = finiteNumber(item.emptyWeight ?? item.empty_weight);
+    return load - empty;
+};
+
+const rowBillValue = (item = {}, weight = 0) => {
+    const explicit = item.bill_value ?? item.billValue;
+    if (explicit !== undefined && explicit !== null && explicit !== '') {
+        const amount = Number(explicit);
+        if (Number.isFinite(amount)) return amount;
+    }
+    return weight;
+};
+
+const amountInWords = (value) => {
+    const amount = finiteNumber(value);
+    if (amount === 0) return 'Zero';
+    try {
+        const words = toWords.convert(Math.abs(amount));
+        return amount < 0 ? `Minus ${words}` : words;
+    } catch (err) {
+        console.warn('Bill of supply amount in words failed:', err.message);
+        return String(amount);
+    }
+};
+
 const computeTotals = (load_details = []) => {
     const totals = load_details.reduce(
         (acc, item) => {
-            acc.totalWeight += Number(item.weight) || 0;
-            acc.totalBirds += Number(item.birdQty) || 0;
-            acc.totalAmount += Number(item.bill_value) || 0;
+            const weight = rowNetWeight(item);
+            const birds = finiteNumber(item.birdQty);
+            acc.totalWeight += weight;
+            acc.totalBirds += birds;
+            if (birds > 0) acc.birdWeight += weight;
+            acc.totalAmount += rowBillValue(item, weight);
             return acc;
         },
-        { totalWeight: 0, totalBirds: 0, totalAmount: 0 }
+        { totalWeight: 0, totalBirds: 0, birdWeight: 0, totalAmount: 0 }
     );
 
     const average_weight = totals.totalBirds
-        ? +(totals.totalWeight / totals.totalBirds).toFixed(2)
+        ? +(totals.birdWeight / totals.totalBirds).toFixed(2)
         : 0;
 
     return {
@@ -566,6 +605,11 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
     }
 
     const { net_weight, gross_value, bill_value, average_weight } = computeTotals(load_details);
+    const safeRate = finiteNumber(rate);
+    const safeNetWeight = finiteNumber(net_weight);
+    const safeGross = finiteNumber(gross_value);
+    const safeBill = finiteNumber(bill_value);
+    const safeAverage = finiteNumber(average_weight);
 
     let formattedDate = "-";
     if (data.date) {
@@ -591,12 +635,12 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
         plant_details,
         date: formattedDate,
         sap_post_date: formattedSapPostDate,
-        rate: Number(rate) || 0,
-        net_weight,
-        average_weight,
-        gross_value,
-        bill_value,
-        gross_value_in_words: toWords.convert(bill_value),
+        rate: safeRate,
+        net_weight: safeNetWeight,
+        average_weight: safeAverage,
+        gross_value: safeGross,
+        bill_value: safeBill,
+        gross_value_in_words: amountInWords(safeBill),
         user_id: data.user_id || data.created_by || "unknown",
         doc_no,
         driver_name: driver_name || "-",

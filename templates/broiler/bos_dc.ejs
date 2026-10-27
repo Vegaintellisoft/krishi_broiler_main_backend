@@ -209,8 +209,8 @@
                    for(var i=0; i<load_details.length; i++){
                        totalCage += Number(load_details[i].cage || 0);
                        totalBirds += Number(load_details[i].birdQty || 0);
-                       totalEmpty += parseFloat(load_details[i].emptyWeight);
-                       totalLoad += parseFloat(load_details[i].loadWeight);
+                       totalEmpty += Number(load_details[i].emptyWeight) || 0;
+                       totalLoad += Number(load_details[i].loadWeight) || 0;
                 %>
                 <tr>
                     <td><%= i+1 %></td>
@@ -225,8 +225,8 @@
                     <td colspan="1">Total</td>
                     <td><%= totalCage %></td>
                     <td><%= totalBirds %></td>
-                    <td><%= totalEmpty.toFixed(2) %></td>
-                    <td><%= totalLoad.toFixed(2) %></td>
+                    <td><%= Number(totalEmpty || 0).toFixed(2) %></td>
+                    <td><%= Number(totalLoad || 0).toFixed(2) %></td>
                 </tr>
             </tbody>
         </table>
@@ -241,8 +241,8 @@
             <tr>
                 <td><%= totalBirds %></td>
                 <td><%= totalCage %></td>
-                <td><%= net_weight.toFixed(3) %></td>
-                <td><%= average_weight.toFixed(2) %></td>
+                <td><%= Number(net_weight || 0).toFixed(3) %></td>
+                <td><%= Number(average_weight || 0).toFixed(2) %></td>
             </tr>
         </table>
 
@@ -257,8 +257,8 @@
                     The approximate value is declared only provisionally and not final value
                 </td>
                 <td class="amount"  style="text-align: left">
-                    <%= rate.toFixed(2) %><br><br>
-                    <%= gross_value.toFixed(2) %>
+                    <%= Number(rate || 0).toFixed(2) %><br><br>
+                    <%= Number(gross_value || 0).toFixed(2) %>
                 </td>
             </tr>
         </table>
