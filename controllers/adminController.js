@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { query } = require("../config/db");
+const { publicServerUrl } = require("../utils/publicUrl");
 
 const JWT_SECRET = process.env.JWT_SECRET || 'jdf_6bhfn8+_aj&8Pyjhbf';
 
@@ -929,14 +930,16 @@ exports.getBroilerDashboardReport = async (req, res) => {
     try {
         const { from, to, period = 'daily' } = req.query;
 
-        // Default to last 30 days if from/to not specified
+        // Default to yesterday → today (server local date) if from/to not specified
         let fromDate = from;
         let toDate = to;
         if (!fromDate || !toDate) {
+            const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
             const today = new Date();
-            const past30Days = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
-            if (!fromDate) fromDate = past30Days.toISOString().split('T')[0];
-            if (!toDate) toDate = today.toISOString().split('T')[0];
+            const yesterday = new Date(today);
+            yesterday.setDate(today.getDate() - 1);
+            if (!fromDate) fromDate = ymd(yesterday);
+            if (!toDate) toDate = ymd(today);
         }
 
         // Fetch plant mapping
@@ -1070,7 +1073,7 @@ exports.getBroilerDashboardReport = async (req, res) => {
         const loginDetails = await query(loginDetailsQuery, [fromDate, toDate]);
 
         // 4. Daily Trip & Travel details (Start KM & End KM per user per day)
-        const serverBaseUrl = (process.env.SERVER_URL || '').replace(/\/+$/, '');
+        const serverBaseUrl = publicServerUrl();
         const parsePhotoUrl = (rawPhotos, defaultName = 'photo.jpg') => {
             if (typeof rawPhotos === 'string') {
                 try { rawPhotos = JSON.parse(rawPhotos); } catch (_) { rawPhotos = rawPhotos ? [rawPhotos] : []; }
@@ -1417,7 +1420,7 @@ exports.getBroilerFarmActivityDetails = async (req, res) => {
                              '';
             }
 
-            const serverBaseUrl = (process.env.SERVER_URL || '').replace(/\/+$/, '');
+            const serverBaseUrl = publicServerUrl();
 
             const formatPhotoArray = (rawPhotos, defaultName = 'photo.jpg') => {
                 if (typeof rawPhotos === 'string') {
@@ -1526,7 +1529,7 @@ exports.getBroilerFarmActivityDetails = async (req, res) => {
             total_feed_bags: entries.reduce((sum, e) => sum + (Number(e.quantity_bags) || 0), 0),
         };
 
-        const serverBaseUrl = (process.env.SERVER_URL || '').replace(/\/+$/, '');
+        const serverBaseUrl = publicServerUrl();
         const formatPhotoArrayTrip = (rawPhotos, defaultName = 'photo.jpg') => {
             if (typeof rawPhotos === 'string') {
                 try { rawPhotos = JSON.parse(rawPhotos); } catch (_) { rawPhotos = rawPhotos ? [rawPhotos] : []; }

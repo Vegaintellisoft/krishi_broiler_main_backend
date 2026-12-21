@@ -3,6 +3,7 @@ const fs = require("fs");
 const puppeteer = require("puppeteer");
 const { getChromiumPath } = require("../services/helper");
 const { query } = require("../config/db");
+const { publicServerUrl } = require("../utils/publicUrl");
 
 function parseDateForDb(val) {
     if (!val) return null;
@@ -262,7 +263,7 @@ exports.generatePOPDF = async (req, res) => {
         const safePoNo = String(poData?.po_no || 'PO').replace(/[\/\\?%*:|"<>]/g, '-');
         const fileName = `PO_${safePoNo}_${Date.now()}.pdf`;
         const filePath = path.join(reportsDir, fileName);
-        const serverBaseUrl = process.env.SERVER_URL || `http://${req.headers.host}`;
+        const serverBaseUrl = publicServerUrl() || `http://${req.headers.host}`;
         const pdfUrl = `${serverBaseUrl}/challans/${fileName}`;
 
         const browser = await puppeteer.launch({

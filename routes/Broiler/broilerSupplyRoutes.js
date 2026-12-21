@@ -1,6 +1,8 @@
 const router = require('express').Router();
 
-const { getAll, create, submit, getOne, remove, update, saveDraft, completeDraft, getDraftById, getDrafts, deleteDraft } = require("../../controllers/Broiler/broilerSupplyController");
+const { getAll, create, submit, getOne, remove, update, saveDraft, completeDraft, getDraftById, getDrafts, deleteDraft, checkDcNo } = require("../../controllers/Broiler/broilerSupplyController");
+
+router.get("/check-dc", checkDcNo);
 
 router.post("/create", create);
 router.post("/submit", submit);

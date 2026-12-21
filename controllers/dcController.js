@@ -17,12 +17,13 @@ const generateEwayQrDataUri = async (ewayData) => {
 };
 const { format, startOfWeek, endOfWeek } = require('date-fns');
 const { query } = require("../config/db");
-const { fetchEWayBillNumber, cancelEway } = require("../services/ewayBillGeneration");
+const { fetchEWayBillNumber, fetchExistingEwayByDocument, cancelEway } = require("../services/ewayBillGeneration");
 const { getStateCodeByName } = require("../services/getStateCode");
 const { convertToSAP } = require('../services/sapConvert');
 const { default: axios } = require('axios');
 const { getChromiumPath, getKrishiLogoDataUri } = require('../services/helper');
 const { asset, runtime } = require('../utils/paths');
+const { publicServerUrl } = require('../utils/publicUrl');
 
 // ---------------- SAP CONFIG -----------------
 const SAP_BASE_URL = process.env.SAP_BASE_URL;
@@ -31,9 +32,16 @@ const SAP_PASSWORD = process.env.SAP_PASSWORD;
 
 function formatDateString(dateStr) {
     if (!dateStr) return null;
-    const [datePart, timePart, meridian] = dateStr.split(" ");
+    const parts = String(dateStr).trim().split(/\s+/);
+    const datePart = parts[0] || "";
+    const timePart = parts[1] || "00:00:00";
+    const meridian = parts[2];
     const [day, month, year] = datePart.split("/").map(Number);
+    if (!day || !month || !year) return null;
     let [hour, minute, second] = timePart.split(":").map(Number);
+    hour = hour || 0;
+    minute = minute || 0;
+    second = second || 0;
 
     if (meridian?.toLowerCase() === "pm" && hour < 12) hour += 12;
     if (meridian?.toLowerCase() === "am" && hour === 12) hour = 0;
@@ -904,13 +912,61 @@ exports.addDC = async (req, res) => {
 
 
         // 5. E-WAY BILL logic (using synchronized numbers)
+        // Error 604 means this document number already has an e-way bill.
+        // Use that bill and continue, so the challan PDF is still generated.
+        // If the existing bill cannot be read, move to the next free number.
         if (isEwayBillRequired) {
-            const updatedPayload = {
-                ...invoicePayload,
-                docNo: final_doc_no,
-                transDocNo: final_doc_no
+            const isDuplicateDocError = (result) => {
+                const codes = String(result?.errorCodes || "")
+                    .split(",")
+                    .map((code) => code.trim());
+                if (codes.includes("604")) return true;
+                return /E-Way Error \(604\)/i.test(String(result?.error || ""));
             };
-            const { ewbNo, ewbDate, ewbValidTill, irn, distance, error } = await fetchEWayBillNumber(updatedPayload);
+
+            let ewbNo;
+            let ewbDate;
+            let ewbValidTill;
+            let irn;
+            let distance;
+            let error;
+            let ewayResult = null;
+
+            for (let attempt = 0; attempt < 15; attempt++) {
+                ewayResult = await fetchEWayBillNumber({
+                    ...invoicePayload,
+                    docNo: final_doc_no,
+                    transDocNo: final_doc_no
+                });
+                if (!isDuplicateDocError(ewayResult)) break;
+
+                const existingBill = await fetchExistingEwayByDocument(
+                    invoicePayload?.docType || "CHL",
+                    final_doc_no
+                );
+                if (existingBill?.ewbNo) {
+                    console.warn(`[addDC] E-way 604 for ${final_doc_no}. Using existing e-way bill ${existingBill.ewbNo}.`);
+                    ewayResult = existingBill;
+                    break;
+                }
+
+                console.warn(`[addDC] E-way 604 for ${final_doc_no}. Document number already used. Trying the next number.`);
+                let guard = 0;
+                do {
+                    nextSeq++;
+                    seqStr = nextSeq.toString().padStart(5, "0");
+                    final_doc_no = isTaxable ? (`DC/6/${loc_str}GT/${seqStr}`) : (`DC/6/${loc_str}GE/${seqStr}`);
+                    final_token_no = "ED/6/" + tokenPrefix + seqStr;
+                    const taken = await query(
+                        `SELECT id FROM delivery_challan WHERE doc_no = $1 OR token_no = $2`,
+                        [final_doc_no, final_token_no]
+                    );
+                    if (taken.length === 0) break;
+                    guard++;
+                } while (guard < 20);
+            }
+
+            ({ ewbNo, ewbDate, ewbValidTill, irn, distance, error } = ewayResult || {});
 
             if (error) {
                 return res.status(500).json({ status: false, message: error });
@@ -1139,9 +1195,9 @@ exports.addDC = async (req, res) => {
             const reportsDir = runtime('challans');
             if (!fs.existsSync(reportsDir)) fs.mkdirSync(reportsDir);
 
-            const fileName = `${final_doc_no.split('/')[2]}.pdf`;
+            const fileName = `${String(final_doc_no).replace(/[\\/]/g, '_')}.pdf`;
             const filePath = path.join(reportsDir, fileName);
-            const finalPdfUrl = `${process.env.SERVER_URL}/challans/${fileName}`;
+            const finalPdfUrl = `${publicServerUrl()}/challans/${fileName}`;
 
             const browser = await puppeteer.launch({
             headless: 'new',
@@ -1417,7 +1473,7 @@ exports.generateChallanPDFByData = async (req, res) => {
 
         const fileName = `${safeDocPart}_${timestamp}.pdf`;
         const filePath = path.join(reportsDir, fileName);
-        const ChallanUrl = `${process.env.SERVER_URL}/challans/${fileName}`;
+        const ChallanUrl = `${publicServerUrl()}/challans/${fileName}`;
 
         const browser = await puppeteer.launch({
             headless: 'new',
@@ -1765,9 +1821,9 @@ exports.generateChallanPDFByViewData = async (req, res) => {
             fs.mkdirSync(reportsDir);
         }
 
-        const fileName = `${dcData.doc_no.split('/')[2]}.pdf`;
+        const fileName = `${String(dcData.doc_no).replace(/[\\/]/g, '_')}.pdf`;
         const filePath = path.join(reportsDir, fileName);
-        const ChallanUrl = `${process.env.SERVER_URL}/challans/${fileName}`;
+        const ChallanUrl = `${publicServerUrl()}/challans/${fileName}`;
 
         const browser = await puppeteer.launch({
             headless: 'new',

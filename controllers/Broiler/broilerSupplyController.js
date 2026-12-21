@@ -10,6 +10,7 @@ const { query } = require("../../config/db");
 const broilerDataEntry = require("./sap/broilerDataEntry.json");
 const { ToWords } = require("to-words");
 const { asset, runtime } = require("../../utils/paths");
+const { publicServerUrl } = require("../../utils/publicUrl");
 const { getChromiumPath, getKrishiLogoDataUri } = require("../../services/helper");
 // const { sendSMS } = require("../../services/smsService");
 const { sendBosSmS, sendBosCustomerSMS } = require("../../services/smsService");
@@ -273,19 +274,58 @@ const formatBillOfSupplyDataToSap = (data) => {
 };
 
 
+const finiteNumber = (value, fallback = 0) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+};
+
+const rowNetWeight = (item = {}) => {
+    if (item.weight !== undefined && item.weight !== null && item.weight !== '') {
+        const explicit = Number(item.weight);
+        if (Number.isFinite(explicit)) return explicit;
+    }
+    const load = finiteNumber(item.loadWeight ?? item.load_weight);
+    const empty = finiteNumber(item.emptyWeight ?? item.empty_weight);
+    return load - empty;
+};
+
+const rowBillValue = (item = {}, weight = 0) => {
+    const explicit = item.bill_value ?? item.billValue;
+    if (explicit !== undefined && explicit !== null && explicit !== '') {
+        const amount = Number(explicit);
+        if (Number.isFinite(amount)) return amount;
+    }
+    return weight;
+};
+
+const amountInWords = (value) => {
+    const amount = finiteNumber(value);
+    if (amount === 0) return 'Zero';
+    try {
+        const words = toWords.convert(Math.abs(amount));
+        return amount < 0 ? `Minus ${words}` : words;
+    } catch (err) {
+        console.warn('Bill of supply amount in words failed:', err.message);
+        return String(amount);
+    }
+};
+
 const computeTotals = (load_details = []) => {
     const totals = load_details.reduce(
         (acc, item) => {
-            acc.totalWeight += Number(item.weight) || 0;
-            acc.totalBirds += Number(item.birdQty) || 0;
-            acc.totalAmount += Number(item.bill_value) || 0;
+            const weight = rowNetWeight(item);
+            const birds = finiteNumber(item.birdQty);
+            acc.totalWeight += weight;
+            acc.totalBirds += birds;
+            if (birds > 0) acc.birdWeight += weight;
+            acc.totalAmount += rowBillValue(item, weight);
             return acc;
         },
-        { totalWeight: 0, totalBirds: 0, totalAmount: 0 }
+        { totalWeight: 0, totalBirds: 0, birdWeight: 0, totalAmount: 0 }
     );
 
     const average_weight = totals.totalBirds
-        ? +(totals.totalWeight / totals.totalBirds).toFixed(2)
+        ? +(totals.birdWeight / totals.totalBirds).toFixed(2)
         : 0;
 
     return {
@@ -566,6 +606,11 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
     }
 
     const { net_weight, gross_value, bill_value, average_weight } = computeTotals(load_details);
+    const safeRate = finiteNumber(rate);
+    const safeNetWeight = finiteNumber(net_weight);
+    const safeGross = finiteNumber(gross_value);
+    const safeBill = finiteNumber(bill_value);
+    const safeAverage = finiteNumber(average_weight);
 
     let formattedDate = "-";
     if (data.date) {
@@ -591,12 +636,12 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
         plant_details,
         date: formattedDate,
         sap_post_date: formattedSapPostDate,
-        rate: Number(rate) || 0,
-        net_weight,
-        average_weight,
-        gross_value,
-        bill_value,
-        gross_value_in_words: toWords.convert(bill_value),
+        rate: safeRate,
+        net_weight: safeNetWeight,
+        average_weight: safeAverage,
+        gross_value: safeGross,
+        bill_value: safeBill,
+        gross_value_in_words: amountInWords(safeBill),
         user_id: data.user_id || data.created_by || "unknown",
         doc_no,
         driver_name: driver_name || "-",
@@ -607,7 +652,7 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
         end_time: "-"
     };
 
-    console.log("template data : ", templateData)
+    templateData.logo_data_uri = getKrishiLogoDataUri();
 
     const templatePath = asset('templates', 'broiler', 'bos_dc.ejs');
     const htmlContent = await ejs.renderFile(templatePath, templateData);
@@ -619,10 +664,7 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
 
     const fileName = `DC_${doc_no.replace(/\//g, '-')}_${Date.now()}.pdf`;
     const filePath = path.join(reportsDir, fileName);
-    const publicUrl = `${process.env.SERVER_URL}/uploads/broiler/bill_of_supply/${fileName}`;
-
-    const logo_data_uri = getKrishiLogoDataUri();
-    templateData.logo_data_uri = logo_data_uri;
+    const publicUrl = `${publicServerUrl()}/uploads/broiler/bill_of_supply/${fileName}`;
 
     const browser = await puppeteer.launch({
         headless: 'new',
@@ -645,7 +687,8 @@ const generateBillOfSupplyPDF = async (data, doc_no) => {
         path: filePath,
         format: 'A4',
         printBackground: true,
-        margin: { top: '30px', bottom: '30px', left: '30px', right: '30px' },
+        preferCSSPageSize: true,
+        margin: { top: '8mm', bottom: '8mm', left: '8mm', right: '8mm' },
     });
     await browser.close();
 
@@ -1677,6 +1720,48 @@ exports.remove = async (req, res) => {
 };
 
 exports.deleteDraft = exports.remove;
+
+// Check whether a typed DC number is already used by a completed Bill of Supply.
+// A DC that still has open drafts is "in progress" (the user saves several weight
+// batches as drafts under one DC and completes them one by one), so it is not
+// treated as a duplicate until every draft for it is completed.
+// DC numbers are compared ignoring spaces, case and leading zeros.
+exports.checkDcNo = async (req, res) => {
+    try {
+        const dcNo = String(req.query.dc_no || '').trim();
+        if (!dcNo) {
+            return res.status(400).json({ status: false, message: "dc_no is required" });
+        }
+
+        const normalized = `REGEXP_REPLACE(UPPER(REGEXP_REPLACE(COALESCE(dc_no, ''), '\\s+', '', 'g')), '^0+', '')`;
+        const normalizedParam = `REGEXP_REPLACE(UPPER(REGEXP_REPLACE($1, '\\s+', '', 'g')), '^0+', '')`;
+
+        const rows = await query(
+            `SELECT
+                 COUNT(*) FILTER (WHERE status IS NULL OR status = 'COMPLETED') AS completed_count,
+                 COUNT(*) FILTER (WHERE status = 'DRAFT') AS draft_count
+             FROM broiler.${broilerDataEntry[TABLE_NAME].pgTable}
+             WHERE ${normalized} = ${normalizedParam}`,
+            [dcNo]
+        );
+
+        const completedCount = Number(rows[0]?.completed_count || 0);
+        const draftCount = Number(rows[0]?.draft_count || 0);
+
+        return res.status(200).json({
+            status: true,
+            data: {
+                dc_no: dcNo,
+                completed_count: completedCount,
+                has_open_draft: draftCount > 0,
+                is_duplicate: completedCount > 0 && draftCount === 0
+            }
+        });
+    } catch (error) {
+        console.error("Error checking BOS DC number:", error);
+        return res.status(500).json({ status: false, message: "Error checking DC number", error: error.message });
+    }
+};
 
 
 exports.saveDraft = async (req, res) => {

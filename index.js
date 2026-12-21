@@ -30,6 +30,7 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(cors());
 app.set('view cache', false);
+app.use(require('./utils/publicUrl').bindRequestBase);
 
 // Global Audit Logger Middleware - intercepts all POST/PUT/PATCH/DELETE calls
 app.use(auditLogger);
@@ -135,10 +136,12 @@ app.post("/api/db/add-unique-constrains", async (req, res) => {
 app.use("/api/breeder", breederRoutes);
 app.use('/api/breeder/feed-details', feedDetailsRoutes);
 
-app.get(/^\/(?!api).*/, (req, res) => {
+app.get(/^\/(?!api|failover-sw\.js).*/, (req, res) => {
   res.sendFile(path.join(frontendDistPath, 'index.html'));
 });
 
 app.listen(PORT, () => {
   console.log("Server starts at ", process.env.SERVER_URL || 'http://localhost:4011');
+  // Add any plant newly introduced in SAP to broiler.plant (on start, then every 6 hours)
+  require("./services/broilerPlantSync").startBroilerPlantSync();
 });

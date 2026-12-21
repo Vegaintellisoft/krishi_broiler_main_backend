@@ -5,111 +5,155 @@
     <meta charset="UTF-8">
     <title>Delivery Challan</title>
     <style>
-        body {
-            font-family: Arial, sans-serif;
+        @page { size: A4 portrait; margin: 0; }
+
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            padding: 0;
             background: #fff;
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 12px;
+            color: #000;
         }
 
         .container {
-            width: 900px;
-            margin: auto;
+            width: 100%;
+            margin: 0;
             border: 2px solid #000;
-            padding: 10px;
+            padding: 0;
         }
-
 
         .header {
             display: flex;
             align-items: center;
             border-bottom: 2px solid #000;
-            padding: 15px;
+            padding: 8px 10px;
         }
 
         .company-logo {
-            width: 160px;
+            width: 118px;
             height: auto;
+            flex: 0 0 118px;
         }
 
         .company-details {
-            margin-left: 40px;
-            font-size: 14px;
-            line-height: 1.8;
+            margin-left: 16px;
+            font-size: 13px;
+            line-height: 1.45;
             font-weight: 700;
+        }
+
+        .company-details p {
+            margin: 0;
         }
 
         .title {
             text-align: center;
             font-weight: bold;
-            padding: 6px;
-            margin-top: 5px;
-            background-color: #f2e500
+            font-size: 14px;
+            padding: 5px 6px;
+            background-color: #ffe600;
+            border-bottom: 2px solid #000;
         }
 
         table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 5px;
-            font-size: 14px;
+            margin: 0;
+            font-size: 12px;
         }
 
-        td,
-        th {
-            padding: 6px;
+        td, th {
+            padding: 4px 6px;
+            vertical-align: middle;
         }
 
         .section {
-            border: 2px solid #000;
+            border-bottom: 2px solid #000;
         }
 
-        .section td,
-        .section th {
+        .section td, .section th {
             border: none;
             text-align: center;
         }
 
-        .spaced td {
-            padding: 12px;
-            line-height: 2;
-        }
-
-        .border-right {
-            border-right: 2px solid #000;
-        }
-
-        .border-top {
-            border-top: 2px solid #000;
-        }
-
-        .border-bottom {
-            border-bottom: 2px solid #000;
-        }
-
-        .left {
-            text-align: left;
-        }
-
-        .center {
+        .grid th, .grid td {
+            border: 1px solid #000;
             text-align: center;
+            padding: 4px 5px;
+            font-weight: 600;
         }
+
+        .grid thead th {
+            font-weight: 700;
+        }
+
+        .meta td {
+            padding: 4px 6px;
+            font-size: 11px;
+        }
+
+        .addr td {
+            padding: 4px 6px;
+            line-height: 1.3;
+            font-size: 11px;
+        }
+
+        .value-box td {
+            padding: 4px 8px;
+            line-height: 1.45;
+            vertical-align: top;
+        }
+
+        .vehicle td {
+            padding: 3px 8px;
+            line-height: 1.45;
+            border: none !important;
+        }
+
+        .border-right { border-right: 2px solid #000; }
+        .border-top { border-top: 2px solid #000; }
+        .border-bottom { border-bottom: 2px solid #000; }
+
+        .left { text-align: left !important; }
+        .center { text-align: center; }
 
         .amount {
-            text-align: right;
+            text-align: right !important;
             font-weight: bold;
+            width: 28%;
+            white-space: nowrap;
+            vertical-align: top;
             padding-right: 10px;
-            line-height: 2;
+        }
+
+        .words {
+            font-weight: 600;
+        }
+
+        .note {
+            font-style: italic;
+            font-weight: 600;
+            font-size: 10.5px;
         }
 
         .footer {
             text-align: center;
-            border-top: 2px solid #000;
-            margin-top: 10px;
-            padding-top: 5px;
-            font-size: 12px;
+            padding: 4px 6px 5px;
+            font-size: 10px;
         }
 
-        .summary-table { border: 1px solid #000; border-collapse: collapse; margin-top: 10px; }
-        .summary-table td, .summary-table th { border: 1px solid #000; padding: 5px; text-align: center; }
-        .summary-table .label { text-align: center; font-weight: bold; }
+        .summary-table { border-collapse: collapse; }
+        .summary-table td {
+            border: 1px solid #000;
+            padding: 3px 4px;
+            text-align: center;
+            font-weight: 700;
+        }
+
+        tr { break-inside: avoid; page-break-inside: avoid; }
     </style>
 </head>
 
@@ -145,52 +189,62 @@
         </div>
 
         <!-- DC / Date / Remarks -->
-        <table class="section">
+        <table class="section meta">
             <tr class="border-bottom">
-                <td class="border-right left"><b>DC No:</b> <%= dc_no %> </td>
-                <td class="border-right center">
+                <td class="border-right left" style="width:34%"><b>DC No:</b> <%= dc_no %> </td>
+                <td class="border-right center" style="width:33%">
                     <% if (typeof sap_post_date !== 'undefined' && sap_post_date && sap_post_date !== '-') { %>
                         <b>Date:</b> <%= sap_post_date %>
                     <% } else { %>
                         <b>Date:</b> <%= date %>
                     <% } %>
                 </td>
-                <td class="left"><b>Remarks</b></td>
+                <td class="left" style="width:33%"><b>Remarks</b></td>
             </tr>
-            <tr>
-                <td class="border-right left"  style="text-align: left">
+            <tr class="addr">
+                <td class="border-right left">
                     <b>Shipped From (Farm):</b><br>
-                    <%= (typeof farmer_details !== 'undefined' && farmer_details && farmer_details.farmer_name) ? farmer_details.farmer_name : ((typeof farmer_name !== 'undefined' && farmer_name) ? farmer_name : '-') %><br>
-                    <% if (typeof farmer_details !== 'undefined' && farmer_details && farmer_details.street) { %>
-                        <%= farmer_details.street %><br>
-                    <% } %>
-                    <% if (typeof farmer_details !== 'undefined' && farmer_details && farmer_details.street2) { %>
-                        <%= farmer_details.street2 %><br>
-                    <% } %>
-                    <% if (typeof farmer_details !== 'undefined' && farmer_details && farmer_details.street3) { %>
-                        <%= farmer_details.street3 %><br>
-                    <% } %>
-                    <% if (typeof farmer_details !== 'undefined' && farmer_details && (farmer_details.district || farmer_details.pincode)) { %>
-                        <% if (farmer_details.district) { %><%= farmer_details.district %><% } %><% if (farmer_details.district && farmer_details.pincode) { %> - <% } %><% if (farmer_details.pincode) { %><%= farmer_details.pincode %><% } %><br>
-                    <% } %>
+                    <%
+                       function cleanAddr(v) {
+                           return String(v || '').replace(/^[\s,]+/, '').replace(/[\s,]+$/, '').replace(/\s+,/g, ',').trim();
+                       }
+                       var farmName = (typeof farmer_details !== 'undefined' && farmer_details && farmer_details.farmer_name)
+                           ? farmer_details.farmer_name
+                           : ((typeof farmer_name !== 'undefined' && farmer_name) ? farmer_name : '-');
+                       var farmLines = [];
+                       if (typeof farmer_details !== 'undefined' && farmer_details) {
+                           [farmer_details.street, farmer_details.street2, farmer_details.street3].forEach(function (part) {
+                               var line = cleanAddr(part);
+                               if (line) farmLines.push(line);
+                           });
+                           var distPin = [cleanAddr(farmer_details.district), cleanAddr(farmer_details.pincode)].filter(Boolean).join(' - ');
+                           if (distPin) farmLines.push(distPin);
+                       }
+                    %>
+                    <%= farmName %><% farmLines.forEach(function (line) { %><br><%= line %><% }); %>
                 </td>
-                <td colspan="2" class="left"  style="text-align: left">
+                <td colspan="2" class="left">
                     <b>Bill / Delivery To:</b><br>
-                    <%= (typeof customer_details !== 'undefined' && customer_details && customer_details.customer_name) ? customer_details.customer_name : ((typeof customer_name !== 'undefined' && customer_name) ? customer_name : '-') %><br>
-                    <% if (typeof customer_details !== 'undefined' && customer_details && customer_details.street1) { %>
-                        <%= customer_details.street1 %><br>
-                    <% } %>
-                    <% if (typeof customer_details !== 'undefined' && customer_details && (customer_details.street2 || customer_details.city || customer_details.pincode)) { %>
-                        <%= [customer_details.street2, customer_details.city].filter(Boolean).join(', ') %><% if (customer_details.pincode) { %> - <%= customer_details.pincode %><% } %><br>
-                    <% } %>
-                    <% if (typeof customer_details !== 'undefined' && customer_details && customer_details.gst_no) { %><b>GST No:</b> <%= customer_details.gst_no %><br><% } %>
-                    <% if (typeof customer_details !== 'undefined' && customer_details && customer_details.email) { %><b>Email:</b> <%= customer_details.email %><% } %>
+                    <%
+                       var custName = (typeof customer_details !== 'undefined' && customer_details && customer_details.customer_name)
+                           ? customer_details.customer_name
+                           : ((typeof customer_name !== 'undefined' && customer_name) ? customer_name : '-');
+                       var custLines = [];
+                       if (typeof customer_details !== 'undefined' && customer_details) {
+                           var s1 = cleanAddr(customer_details.street1);
+                           if (s1) custLines.push(s1);
+                           var s2 = [cleanAddr(customer_details.street2), cleanAddr(customer_details.city)].filter(Boolean).join(', ');
+                           if (customer_details.pincode) s2 = (s2 ? s2 + ' - ' : '') + cleanAddr(customer_details.pincode);
+                           if (s2) custLines.push(s2);
+                       }
+                    %>
+                    <%= custName %><% custLines.forEach(function (line) { %><br><%= line %><% }); %>
                 </td>
             </tr>
         </table>
 
         <!-- Birds Table -->
-        <table class="section">
+        <table class="grid">
             <thead>
                 <tr class="border-bottom">
                     <th>S.No</th>
@@ -209,8 +263,8 @@
                    for(var i=0; i<load_details.length; i++){
                        totalCage += Number(load_details[i].cage || 0);
                        totalBirds += Number(load_details[i].birdQty || 0);
-                       totalEmpty += parseFloat(load_details[i].emptyWeight);
-                       totalLoad += parseFloat(load_details[i].loadWeight);
+                       totalEmpty += Number(load_details[i].emptyWeight) || 0;
+                       totalLoad += Number(load_details[i].loadWeight) || 0;
                 %>
                 <tr>
                     <td><%= i+1 %></td>
@@ -225,8 +279,8 @@
                     <td colspan="1">Total</td>
                     <td><%= totalCage %></td>
                     <td><%= totalBirds %></td>
-                    <td><%= totalEmpty.toFixed(2) %></td>
-                    <td><%= totalLoad.toFixed(2) %></td>
+                    <td><%= Number(totalEmpty || 0).toFixed(2) %></td>
+                    <td><%= Number(totalLoad || 0).toFixed(2) %></td>
                 </tr>
             </tbody>
         </table>
@@ -241,42 +295,49 @@
             <tr>
                 <td><%= totalBirds %></td>
                 <td><%= totalCage %></td>
-                <td><%= net_weight.toFixed(3) %></td>
-                <td><%= average_weight.toFixed(2) %></td>
+                <td><%= Number(net_weight || 0).toFixed(3) %></td>
+                <td><%= Number(average_weight || 0).toFixed(2) %></td>
             </tr>
         </table>
 
 
         <!-- Approx Value -->
-        <table class="section spaced">
+        <table class="section value-box">
             <tr>
-                <td class="left"  style="text-align: left">
-                    <b>Approx. Rate (Per Kg in Rs.)</b><br>
+                <td class="left"><b>Approx. Rate (Per Kg in Rs.)</b></td>
+                <td class="amount"><%= Number(rate || 0).toFixed(2) %></td>
+            </tr>
+            <tr>
+                <td class="left">
                     <b>Approx. Value</b><br>
-                    (Amount in Rs. <%= gross_value_in_words %>)<br>
-                    The approximate value is declared only provisionally and not final value
+                    <span class="words">(Amount in Rs. <%= gross_value_in_words %>)</span><br>
+                    <span class="note">The approximate value is declared only provisionally and not final value</span>
                 </td>
-                <td class="amount"  style="text-align: left">
-                    <%= rate.toFixed(2) %><br><br>
-                    <%= gross_value.toFixed(2) %>
-                </td>
+                <td class="amount"><%= Number(gross_value || 0).toFixed(2) %></td>
             </tr>
         </table>
 
         <!-- Vehicle Info -->
-        <table class="section spaced">
+        <table class="section vehicle">
             <tr>
-                <td class="left"  style="text-align: left">
-                    <b>Vehicle No:</b> <%= vehicle_no %><br>
-                    <b>Driver Name:</b> <%= driver_name %><br>
-                    <b>Supervisor:</b> <%= supervisor_name %><br>
-                    <b>Weighing Scale No:</b> <%= weight_scale_no %><br>
-                    <b>Start Time:</b> <%= start_time %>
-                </td>
-                <td class="left"  style="text-align: left">
-                    <b>Mobile No:</b> <%= driver_mobile %><br><br>
-                    <b>End Time:</b> <%= end_time %>
-                </td>
+                <td class="left" style="width:62%"><b>Vehicle No:</b> <%= vehicle_no %></td>
+                <td class="left"></td>
+            </tr>
+            <tr>
+                <td class="left"><b>Driver Name:</b> <%= driver_name %></td>
+                <td class="left"><b>Mobile No:</b> <%= driver_mobile %></td>
+            </tr>
+            <tr>
+                <td class="left"><b>Supervisor:</b> <%= supervisor_name %></td>
+                <td class="left"></td>
+            </tr>
+            <tr>
+                <td class="left"><b>Weighing Scale No:</b> <%= weight_scale_no %></td>
+                <td class="left"><b>End Time:</b> <%= end_time %></td>
+            </tr>
+            <tr>
+                <td class="left"><b>Start Time:</b> <%= start_time %></td>
+                <td class="left"></td>
             </tr>
         </table>
         <div class="footer">

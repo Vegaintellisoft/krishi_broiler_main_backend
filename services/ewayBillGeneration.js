@@ -158,6 +158,28 @@ async function callEwayApi(payload, action) {
   return ewayRes.data;
 }
 
+function extractEwayBill(data) {
+  if (!data) return null;
+  if (Array.isArray(data)) return data.find((bill) => bill?.ewayBillNo) || null;
+  if (data.ewayBillNo) return data;
+  if (Array.isArray(data.data)) return data.data.find((bill) => bill?.ewayBillNo) || null;
+  if (data.data?.ewayBillNo) return data.data;
+  return null;
+}
+
+function toEwayResult(bill) {
+  const distance = parseInt(
+    String(bill.alert || bill.actualDist || "0").match(/\d+/)?.[0] || 0,
+    10
+  );
+  return {
+    ewbNo: bill.ewayBillNo,
+    ewbDate: bill.ewayBillDate,
+    ewbValidTill: bill.validUpto,
+    distance,
+  };
+}
+
 /**
  * GENERATE E-WAY BILL
  */
@@ -168,29 +190,44 @@ async function fetchEWayBillNumber(invoicePayload) {
     if (data.errorCodes) {
       const detailMsg = data.errorDetails?.map((e) => e.errorMessage).filter(Boolean).join(", ");
       const errorMsg = detailMsg ? `E-Way Error (${data.errorCodes}): ${detailMsg}` : `E-Way Error Codes: ${data.errorCodes}`;
-      return { error: errorMsg };
+      return { error: errorMsg, errorCodes: String(data.errorCodes) };
     }
 
-    if (!data.ewayBillNo) {
+    const bill = extractEwayBill(data);
+    if (!bill?.ewayBillNo) {
       const errorMessage =
         data.errorDetails?.map((e) => e.errorMessage).join(", ") ||
         "Unknown E-Way Bill error";
       return { error: errorMessage };
     }
 
-    const distance = parseInt(
-      data.alert?.match(/\d+/)?.[0] || 0,
-      10
-    );
-
-    return {
-      ewbNo: data.ewayBillNo,
-      ewbDate: data.ewayBillDate,
-      ewbValidTill: data.validUpto,
-      distance,
-    };
+    return toEwayResult(bill);
   } catch (error) {
     console.error("E-Way Bill Generation Failed:", error.response?.data || error.message);
+    return { error: error.response?.data?.message || error.message };
+  }
+}
+
+/**
+ * Document number is already on the portal (error 604).
+ * Read the e-way bill that was generated for it.
+ */
+async function fetchExistingEwayByDocument(docType, docNo) {
+  try {
+    const data = await callEwayApi(
+      { docType: docType || "CHL", docNo },
+      "GetEwayBillGeneratedByConsigner"
+    );
+    if (data?.errorCodes) {
+      return { error: `E-Way Error (${data.errorCodes})` };
+    }
+    const bill = extractEwayBill(data);
+    if (!bill?.ewayBillNo) {
+      return { error: "Existing e-way bill not found for this document" };
+    }
+    return toEwayResult(bill);
+  } catch (error) {
+    console.error("Existing E-Way lookup failed:", error.response?.data || error.message);
     return { error: error.response?.data?.message || error.message };
   }
 }
@@ -210,5 +247,6 @@ async function cancelEway(cancelPayload) {
 
 module.exports = {
   fetchEWayBillNumber,
+  fetchExistingEwayByDocument,
   cancelEway,
 };

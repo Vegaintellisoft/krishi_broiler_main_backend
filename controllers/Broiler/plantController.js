@@ -1,5 +1,6 @@
 const axios = require("axios");
 const { query } = require("../../config/db");
+const { syncBroilerPlants } = require("../../services/broilerPlantSync");
 
 // -------------------------------------------------
 // GET ALL PLANTS
@@ -46,6 +47,9 @@ exports.getAllPlants = async (req, res) => {
         pincode: Post_code1,
         gst: Gstin
       })) || [];
+
+    // Save any new SAP plant into broiler.plant (background, does not delay the response)
+    syncBroilerPlants(formattedData);
 
     return res.json({ success: true, data: formattedData });
   } catch (err) {

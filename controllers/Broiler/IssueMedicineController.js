@@ -10,6 +10,7 @@ const { query } = require("../../config/db");
 const broilerDataEntry = require("./sap/broilerDataEntry.json");
 const {sapSubmit} = require("./sap/sapSubmitService");
 const { asset, runtime } = require("../../utils/paths");
+const { publicServerUrl } = require("../../utils/publicUrl");
 const { getChromiumPath } = require("../../services/helper");
 
 
@@ -78,7 +79,7 @@ const generateMedicineIssueDC = async (data) => {
         const fileName = `DC_${doc_no.replace(/\//g, '-')}_${Date.now()}.pdf`;
         const filePath = path.join(reportsDir, fileName);
         // SERVER_URL should be in your .env (e.g., http://localhost:8001)
-        const publicUrl = `${process.env.SERVER_URL}/uploads/broiler/issue_medicine/${fileName}`;
+        const publicUrl = `${publicServerUrl()}/uploads/broiler/issue_medicine/${fileName}`;
 
         // 4. Puppeteer PDF Generation
         const browser = await puppeteer.launch({
