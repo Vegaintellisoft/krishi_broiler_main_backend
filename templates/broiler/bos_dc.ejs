@@ -310,8 +310,17 @@
             <tr>
                 <td class="left">
                     <b>Approx. Value</b><br>
+<<<<<<< HEAD
                     <span class="words">(Amount in Rs. <%= gross_value_in_words %>)</span><br>
                     <span class="note">The approximate value is declared only provisionally and not final value</span>
+=======
+                    (Amount in Rs. <%= gross_value_in_words %>)<br>
+                    The approximate value is declared only provisionally and not final value
+                </td>
+                <td class="amount"  style="text-align: left">
+                    <%= Number(rate || 0).toFixed(2) %><br><br>
+                    <%= Number(gross_value || 0).toFixed(2) %>
+>>>>>>> cce1585ec99e442c3aaa88ed8b582c6a6a3ff17c
                 </td>
                 <td class="amount"><%= Number(gross_value || 0).toFixed(2) %></td>
             </tr>

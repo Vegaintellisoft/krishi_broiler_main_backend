@@ -1726,11 +1726,14 @@ exports.deleteDraft = exports.remove;
 // batches as drafts under one DC and completes them one by one), so it is not
 // treated as a duplicate until every draft for it is completed.
 // DC numbers are compared ignoring spaces, case and leading zeros.
+// The check is per plant (branch): the same DC number may be used once in each
+// plant, e.g. 1234 at Perundurai and 1234 at Trichy are both allowed.
 exports.checkDcNo = async (req, res) => {
     try {
         const dcNo = String(req.query.dc_no || '').trim();
-        if (!dcNo) {
-            return res.status(400).json({ status: false, message: "dc_no is required" });
+        const plant = String(req.query.plant || '').trim();
+        if (!dcNo || !plant) {
+            return res.status(400).json({ status: false, message: "dc_no and plant are required" });
         }
 
         const normalized = `REGEXP_REPLACE(UPPER(REGEXP_REPLACE(COALESCE(dc_no, ''), '\\s+', '', 'g')), '^0+', '')`;
@@ -1741,8 +1744,9 @@ exports.checkDcNo = async (req, res) => {
                  COUNT(*) FILTER (WHERE status IS NULL OR status = 'COMPLETED') AS completed_count,
                  COUNT(*) FILTER (WHERE status = 'DRAFT') AS draft_count
              FROM broiler.${broilerDataEntry[TABLE_NAME].pgTable}
-             WHERE ${normalized} = ${normalizedParam}`,
-            [dcNo]
+             WHERE ${normalized} = ${normalizedParam}
+               AND TRIM(plant::text) = $2`,
+            [dcNo, plant]
         );
 
         const completedCount = Number(rows[0]?.completed_count || 0);
@@ -1752,6 +1756,7 @@ exports.checkDcNo = async (req, res) => {
             status: true,
             data: {
                 dc_no: dcNo,
+                plant,
                 completed_count: completedCount,
                 has_open_draft: draftCount > 0,
                 is_duplicate: completedCount > 0 && draftCount === 0
