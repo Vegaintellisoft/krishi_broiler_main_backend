@@ -770,3 +770,82 @@ exports.remove = async (req, res) => {
         });
     }
 };
+
+// ✅ LIST (admin Farm Activity → Activity Log)
+// Real mobile farm visits from broiler.farm_activity, one row per farmer visit.
+// Query: from, to (YYYY-MM-DD, default yesterday → today), plant (optional).
+exports.getList = async (req, res) => {
+    try {
+        const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const today = new Date();
+        const yesterday = new Date(today);
+        yesterday.setDate(today.getDate() - 1);
+
+        const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+        const from = isYmd(req.query.from) ? req.query.from : ymd(yesterday);
+        const to = isYmd(req.query.to) ? req.query.to : ymd(today);
+        const plant = String(req.query.plant || '').trim();
+
+        const params = [from, to];
+        let plantSql = '';
+        if (plant) {
+            params.push(plant);
+            plantSql = ` AND fa.plant::text = $3::text`;
+        }
+
+        const rows = await query(`
+            SELECT
+                fa.id, TO_CHAR(fa.date, 'YYYY-MM-DD') AS date, fa.plant, p.plant_name,
+                fa.user_id, fa.vehicle_no, fa.start_km, fa.end_km, fa.running_km, fa.total_farms,
+                fa.farmer, fa.in_time, fa.out_time, fa.batch, fa.age, fa.housed, fa.stock,
+                fa.farm_maintenance, fa.litter_quality, fa.drinker_cleaning, fa.body_weight,
+                fa.mortality, fa.reason, fa.reason_text, fa.treatment,
+                fa.cum_mortality_count, fa.cum_mortality_percentage,
+                fa.material, fa.quantity_bags, fa.stock_bags, fa.cum_feed, fa.total_feed, fa.materials,
+                fa.sap_status, fa.created_at
+            FROM broiler.farm_activity fa
+            LEFT JOIN broiler.plant p ON p.plant_id::text = fa.plant::text
+            WHERE fa.date BETWEEN $1::date AND $2::date${plantSql}
+            ORDER BY fa.date DESC, fa.created_at DESC
+        `, params) || [];
+
+        // Display names for users (drivers / admins) and farmers
+        const userMap = {};
+        const drivers = await query("SELECT username, fullname FROM public.driver") || [];
+        drivers.forEach(d => { if (d.username) userMap[String(d.username).trim().toLowerCase()] = d.fullname; });
+        const admins = await query("SELECT username, first_name, last_name FROM public.admin") || [];
+        admins.forEach(a => {
+            if (a.username) userMap[String(a.username).trim().toLowerCase()] = `${a.first_name || ''} ${a.last_name || ''}`.trim();
+        });
+
+        const farmerMap = {};
+        const addFarmer = (code, name) => {
+            if (!code || !name) return;
+            const key = String(code).trim().toLowerCase();
+            if (key && !farmerMap[key]) farmerMap[key] = name;
+        };
+        const farmers = await query(`SELECT farmer_supplier, farmer_no, farmer_name FROM broiler.farmer`) || [];
+        farmers.forEach(f => { addFarmer(f.farmer_supplier, f.farmer_name); addFarmer(f.farmer_no, f.farmer_name); });
+
+        const data = rows.map(r => {
+            let materials = r.materials;
+            if (typeof materials === 'string') { try { materials = JSON.parse(materials); } catch (_) { materials = []; } }
+            const materialLabel = Array.isArray(materials) && materials.length
+                ? materials.map(m => m.material_label || m.material).filter(Boolean).join(', ')
+                : (r.material || '');
+            const farmerKey = String(r.farmer || '').trim().toLowerCase();
+            return {
+                ...r,
+                materials: undefined,
+                user_name: userMap[String(r.user_id || '').trim().toLowerCase()] || r.user_id || '',
+                farmer_name: farmerMap[farmerKey] || '',
+                material_label: materialLabel,
+            };
+        });
+
+        return res.status(200).json({ status: true, from, to, data });
+    } catch (error) {
+        console.error("Error while listing broiler farm activities:", error);
+        return res.status(500).json({ status: false, message: "Error while fetching farm activities", error: error.message });
+    }
+};

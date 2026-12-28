@@ -148,6 +148,10 @@ exports.getDetailedReport = async (req, res) => {
             const cgstAmount = taxableValue * (cgstRate / 100);
             const sgstAmount = taxableValue * (sgstRate / 100);
             const gross = taxableValue + cgstAmount + sgstAmount;
+            // Round to the nearest rupee, same as the e-way bill (totInvValue / otherValue)
+            const grossFixed = Number(gross.toFixed(2));
+            const roundedTotal = Math.round(grossFixed);
+            const roundOff = roundedTotal - grossFixed;
             const totalTaxRate = cgstRate + sgstRate;
             const rateInclTax = basePrice * (1 + (totalTaxRate / 100));
 
@@ -191,7 +195,9 @@ exports.getDetailedReport = async (req, res) => {
                 cgst: cgstAmount.toFixed(2),
                 sgst: sgstAmount.toFixed(2),
                 gross: gross.toFixed(2),
-                
+                round_off: roundOff.toFixed(2),
+                rounded_total: roundedTotal.toFixed(2),
+
                 // Status & Vehicle
                 dc_status: isDcActive ? 'Active' : 'Cancelled',
                 dc_reason: item.reason || '-',

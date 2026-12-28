@@ -1,6 +1,6 @@
 const axios = require("axios");
 const { query } = require("../../config/db");
-const { syncBroilerPlants } = require("../../services/broilerPlantSync");
+const { syncBroilerPlants, fetchSapPlants, upsertPlants } = require("../../services/broilerPlantSync");
 
 // -------------------------------------------------
 // GET ALL PLANTS
@@ -118,5 +118,55 @@ exports.insertAllPlants = async (req, res) => {
   } catch (err) {
     console.error("Bulk Insert Error:", err);
     res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// -------------------------------------------------
+// PLANT MASTER (admin): list saved plants
+// -------------------------------------------------
+exports.listSavedPlants = async (req, res) => {
+  try {
+    const result = await query(
+      "SELECT plant_id, plant_name, sap_status, created_at, updated_at FROM broiler.plant ORDER BY plant_id ASC"
+    );
+    return res.json({ success: true, data: result || [] });
+  } catch (err) {
+    console.error("List saved plants error:", err);
+    return res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// -------------------------------------------------
+// PLANT MASTER (admin): sync now from SAP
+// Adds plants new in SAP to broiler.plant and refreshes renamed ones.
+// -------------------------------------------------
+exports.syncPlantsNow = async (req, res) => {
+  let sapPlants;
+  try {
+    sapPlants = await fetchSapPlants();
+  } catch (err) {
+    console.warn("Plant sync: SAP unreachable:", err.message);
+    return res.status(200).json({
+      success: false,
+      sap_ok: false,
+      message: `Could not reach SAP to fetch plants (${err.code || err.message}). Check the backend SAP settings and network.`,
+    });
+  }
+  try {
+    const added = await upsertPlants(sapPlants);
+    const saved = await query(
+      "SELECT plant_id, plant_name, sap_status, created_at, updated_at FROM broiler.plant ORDER BY plant_id ASC"
+    );
+    return res.json({
+      success: true,
+      sap_ok: true,
+      sap_count: sapPlants.length,
+      added,
+      sap_base_url: process.env.BROILER_SAP_BASE_URL || "",
+      data: saved || [],
+    });
+  } catch (err) {
+    console.error("Plant sync save error:", err);
+    return res.status(500).json({ success: false, sap_ok: true, message: "SAP answered but saving plants failed" });
   }
 };

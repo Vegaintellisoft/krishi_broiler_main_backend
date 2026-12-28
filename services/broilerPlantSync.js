@@ -91,4 +91,4 @@ const startBroilerPlantSync = () => {
     setInterval(() => syncBroilerPlants(), SYNC_INTERVAL_MS);
 };
 
-module.exports = { syncBroilerPlants, startBroilerPlantSync };
+module.exports = { syncBroilerPlants, startBroilerPlantSync, fetchSapPlants, upsertPlants };
